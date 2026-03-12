@@ -1,0 +1,4 @@
+textual
+watchdog
+anthropic
+pyperclip
