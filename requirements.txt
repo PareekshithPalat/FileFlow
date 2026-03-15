@@ -2,3 +2,4 @@ textual
 watchdog
 anthropic
 pyperclip
+requests
