@@ -1,9 +1,10 @@
+import copy
 import json
 import os
 import threading
 from pathlib import Path
 
-# Use a consistent path for FileFlow config
+
 CONFIG_DIR = Path.home() / ".fileflow"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
@@ -24,72 +25,71 @@ DEFAULT_CONFIG = {
         "Archives": [".zip", ".rar", ".7z", ".tar", ".gz", ".bz2"],
         "Executables": [".exe", ".msi", ".bat", ".sh"],
         "Code": [".py", ".js", ".html", ".css", ".cpp", ".c", ".java", ".go", ".rs", ".ts"],
-        "Others": []
-    }
+        "Others": [],
+    },
 }
 
 _CONFIG_CACHE = None
 _CONFIG_LOCK = threading.Lock()
 
+
+def clone_default_config():
+    return copy.deepcopy(DEFAULT_CONFIG)
+
+
+def merge_with_defaults(config):
+    merged = clone_default_config()
+    for key, value in config.items():
+        if key == "categories" and isinstance(value, dict):
+            merged["categories"].update(value)
+        else:
+            merged[key] = value
+    return merged
+
+
 def load_config():
-    """
-    Load configuration from disk with thread-safe caching.
-    Ensures that we don't return defaults unless the file truly doesn't exist.
-    """
     global _CONFIG_CACHE
     with _CONFIG_LOCK:
         if _CONFIG_CACHE is not None:
-            return _CONFIG_CACHE
+            return copy.deepcopy(_CONFIG_CACHE)
 
         if not CONFIG_FILE.exists():
-            save_config_no_lock(DEFAULT_CONFIG)
-            _CONFIG_CACHE = DEFAULT_CONFIG.copy()
-            return _CONFIG_CACHE
-        
+            default_config = clone_default_config()
+            save_config_no_lock(default_config)
+            _CONFIG_CACHE = default_config
+            return copy.deepcopy(_CONFIG_CACHE)
+
         try:
-            with open(CONFIG_FILE, "r") as f:
-                content = f.read().strip()
+            with open(CONFIG_FILE, "r", encoding="utf-8") as file_handle:
+                content = file_handle.read().strip()
                 if not content:
                     raise ValueError("Empty config file")
                 data = json.loads(content)
-                
-                # Merge with defaults to ensure all keys exist
-                for key, val in DEFAULT_CONFIG.items():
-                    if key not in data:
-                        data[key] = val
-                
-                _CONFIG_CACHE = data
-                return _CONFIG_CACHE
+            _CONFIG_CACHE = merge_with_defaults(data)
         except Exception:
-            # If corruption occurs, we fall back to defaults but keep the cache alive
-            # to prevent multiple processes from colliding and resetting each other.
-            if _CONFIG_CACHE is None:
-                _CONFIG_CACHE = DEFAULT_CONFIG.copy()
-            return _CONFIG_CACHE
+            _CONFIG_CACHE = clone_default_config()
+
+        return copy.deepcopy(_CONFIG_CACHE)
+
 
 def save_config(config):
-    """
-    Atomic save to prevent race conditions during read.
-    """
     global _CONFIG_CACHE
     with _CONFIG_LOCK:
-        # Update cache immediately
-        _CONFIG_CACHE = config.copy()
-        save_config_no_lock(config)
+        merged_config = merge_with_defaults(config)
+        _CONFIG_CACHE = merged_config
+        save_config_no_lock(merged_config)
+
 
 def save_config_no_lock(config):
-    """Internal save helper."""
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     temp_file = CONFIG_FILE.with_suffix(".tmp")
     try:
-        with open(temp_file, "w") as f:
-            json.dump(config, f, indent=4)
-        # Atomic swap
-        if CONFIG_FILE.exists():
-            os.remove(CONFIG_FILE)
-        os.rename(temp_file, CONFIG_FILE)
-    except Exception as e:
-        print(f"Error saving config: {e}")
+        with open(temp_file, "w", encoding="utf-8") as file_handle:
+            json.dump(config, file_handle, indent=4)
+        os.replace(temp_file, CONFIG_FILE)
+    except Exception as error:
+        print(f"Error saving config: {error}")
+
 
 def get_category_for_extension(extension):
     config = load_config()
